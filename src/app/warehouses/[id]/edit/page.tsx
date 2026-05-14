@@ -1,4 +1,8 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useState, useTransition } from "react";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Building2,
@@ -10,30 +14,152 @@ import {
   Warehouse,
 } from "lucide-react";
 
-const warehouse = {
-  id: 1,
-  name: "Merkez Depo",
-  code: "WH-001",
-  type: "Merkez Depo",
-  city: "İstanbul",
-  district: "Başakşehir",
-  address: "Başakşehir Mah. Depo Cad. No: 24 İstanbul",
-  manager: "Ahmet Yılmaz",
-  phone: "+90 532 000 00 00",
-  email: "ahmet.yilmaz@mail.com",
-  capacity: 25000,
-  status: "Aktif",
-  description:
-    "Ana operasyon merkezi olarak kullanılan depo. Stok giriş, çıkış ve transfer süreçleri buradan yönetilir.",
-};
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+const inputClass =
+  "h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100";
+
+const textareaClass =
+  "w-full resize-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100";
 
 export default function EditWarehousePage() {
+  const params = useParams();
+  const router = useRouter();
+  const warehouseId = params.id as string;
+
+  const [isPending, startTransition] = useTransition();
+  const [loading, setLoading] = useState(true);
+
+  const [formData, setFormData] = useState({
+    name: "",
+    code: "",
+    type: "",
+    city: "",
+    district: "",
+    address: "",
+    manager: "",
+    phone: "",
+    email: "",
+    capacity: 0,
+    status: "ACTIVE",
+    description: "",
+  });
+
+  useEffect(() => {
+    fetchWarehouse();
+  }, []);
+
+  async function fetchWarehouse() {
+    try {
+      const res = await fetch(`${API_URL}/warehouses/${warehouseId}`);
+
+      if (!res.ok) throw new Error();
+
+      const warehouse = await res.json();
+
+      setFormData({
+        name: warehouse.name ?? "",
+        code: warehouse.code ?? "",
+        type: warehouse.type ?? "",
+        city: warehouse.city ?? "",
+        district: warehouse.district ?? "",
+        address: warehouse.address ?? "",
+        manager: warehouse.manager ?? "",
+        phone: warehouse.phone ?? "",
+        email: warehouse.email ?? "",
+        capacity: warehouse.capacity ?? 0,
+        status: warehouse.status ?? "ACTIVE",
+        description: warehouse.description ?? "",
+      });
+    } catch (error) {
+      console.error(error);
+      alert("Depo bilgileri alınamadı.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleChange(
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) {
+    const { name, value } = e.target;
+
+    setFormData((prev) => ({
+      ...prev,
+      [name]: name === "capacity" ? Number(value) : value,
+    }));
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    startTransition(async () => {
+      try {
+        const payload = {
+          ...formData,
+          type: formData.type || undefined,
+          city: formData.city || undefined,
+          district: formData.district || undefined,
+          address: formData.address || undefined,
+          manager: formData.manager || undefined,
+          phone: formData.phone || undefined,
+          email: formData.email || undefined,
+          description: formData.description || undefined,
+        };
+
+        const res = await fetch(`${API_URL}/warehouses/${warehouseId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.message || "Depo güncellenemedi.");
+        }
+
+        alert("Depo başarıyla güncellendi.");
+        router.push(`/warehouses/${warehouseId}`);
+      } catch (error: any) {
+        console.error(error);
+        alert(error.message || "Bir hata oluştu.");
+      }
+    });
+  }
+
+  async function handleDelete() {
+    if (!confirm("Bu depoyu silmek istediğine emin misin?")) return;
+
+    try {
+      const res = await fetch(`${API_URL}/warehouses/${warehouseId}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) throw new Error();
+
+      alert("Depo başarıyla silindi.");
+      router.push("/warehouses");
+    } catch (error) {
+      console.error(error);
+      alert("Depo silinemedi.");
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm font-medium text-slate-500">
+        Depo yükleniyor...
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-6">
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center">
         <div>
           <Link
-            href={`/warehouses/${warehouse.id}`}
+            href={`/warehouses/${warehouseId}`}
             className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-blue-600"
           >
             <ArrowLeft size={17} />
@@ -42,30 +168,37 @@ export default function EditWarehousePage() {
 
           <p className="text-sm font-medium text-blue-600">Depo Düzenle</p>
           <h1 className="mt-1 text-2xl font-bold text-slate-950">
-            {warehouse.name}
+            {formData.name}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Depo bilgilerini, konumunu, sorumlu kişiyi ve kapasite bilgisini
-            güncelleyin.
+            Depo bilgilerini, konumunu, sorumlu kişiyi ve kapasite bilgisini güncelleyin.
           </p>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">
-          <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-red-100 bg-white px-5 text-sm font-semibold text-red-600 transition hover:bg-red-50">
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-red-100 bg-white px-5 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+          >
             <Trash2 size={18} />
             Depoyu Sil
           </button>
 
-          <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700">
+          <button
+            type="submit"
+            disabled={isPending}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
+          >
             <Save size={18} />
-            Değişiklikleri Kaydet
+            {isPending ? "Kaydediliyor..." : "Değişiklikleri Kaydet"}
           </button>
         </div>
       </section>
 
       <div className="grid gap-6 xl:grid-cols-[1.4fr_0.8fr]">
         <section className="space-y-6">
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <Card>
             <SectionTitle
               icon={Warehouse}
               color="bg-blue-50 text-blue-600"
@@ -75,15 +208,16 @@ export default function EditWarehousePage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Depo Adı">
-                <input defaultValue={warehouse.name} className="input-style" />
+                <input name="name" value={formData.name} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="Depo Kodu">
-                <input defaultValue={warehouse.code} className="input-style" />
+                <input name="code" value={formData.code} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="Depo Türü">
-                <select defaultValue={warehouse.type} className="input-style">
+                <select name="type" value={formData.type} onChange={handleChange} className={inputClass}>
+                  <option value="">Depo türü seçin</option>
                   <option>Merkez Depo</option>
                   <option>Şube Depo</option>
                   <option>Geçici Depo</option>
@@ -92,9 +226,9 @@ export default function EditWarehousePage() {
               </Field>
 
               <Field label="Durum">
-                <select defaultValue={warehouse.status} className="input-style">
-                  <option>Aktif</option>
-                  <option>Pasif</option>
+                <select name="status" value={formData.status} onChange={handleChange} className={inputClass}>
+                  <option value="ACTIVE">Aktif</option>
+                  <option value="PASSIVE">Pasif</option>
                 </select>
               </Field>
 
@@ -102,15 +236,17 @@ export default function EditWarehousePage() {
                 <Field label="Açıklama">
                   <textarea
                     rows={4}
-                    defaultValue={warehouse.description}
-                    className="textarea-style"
+                    name="description"
+                    value={formData.description}
+                    onChange={handleChange}
+                    className={textareaClass}
                   />
                 </Field>
               </div>
             </div>
-          </div>
+          </Card>
 
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <Card>
             <SectionTitle
               icon={MapPin}
               color="bg-emerald-50 text-emerald-600"
@@ -120,35 +256,28 @@ export default function EditWarehousePage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Şehir">
-                <select defaultValue={warehouse.city} className="input-style">
-                  <option>İstanbul</option>
-                  <option>Ankara</option>
-                  <option>İzmir</option>
-                  <option>Bursa</option>
-                  <option>Kocaeli</option>
-                </select>
+                <input name="city" value={formData.city} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="İlçe">
-                <input
-                  defaultValue={warehouse.district}
-                  className="input-style"
-                />
+                <input name="district" value={formData.district} onChange={handleChange} className={inputClass} />
               </Field>
 
               <div className="md:col-span-2">
                 <Field label="Açık Adres">
                   <textarea
                     rows={4}
-                    defaultValue={warehouse.address}
-                    className="textarea-style"
+                    name="address"
+                    value={formData.address}
+                    onChange={handleChange}
+                    className={textareaClass}
                   />
                 </Field>
               </div>
             </div>
-          </div>
+          </Card>
 
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <Card>
             <SectionTitle
               icon={UserRound}
               color="bg-violet-50 text-violet-600"
@@ -158,41 +287,33 @@ export default function EditWarehousePage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Sorumlu Ad Soyad">
-                <input
-                  defaultValue={warehouse.manager}
-                  className="input-style"
-                />
+                <input name="manager" value={formData.manager} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="Telefon">
-                <input defaultValue={warehouse.phone} className="input-style" />
+                <input name="phone" value={formData.phone} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="E-posta">
-                <input
-                  type="email"
-                  defaultValue={warehouse.email}
-                  className="input-style"
-                />
+                <input type="email" name="email" value={formData.email} onChange={handleChange} className={inputClass} />
               </Field>
 
               <Field label="Kapasite">
                 <input
                   type="number"
-                  defaultValue={warehouse.capacity}
-                  className="input-style"
+                  name="capacity"
+                  value={formData.capacity}
+                  onChange={handleChange}
+                  className={inputClass}
                 />
               </Field>
             </div>
-          </div>
+          </Card>
         </section>
 
         <aside className="space-y-6">
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <Card>
             <h2 className="text-lg font-bold text-slate-950">Depo Özeti</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Düzenlenen depo kaydının kısa bilgileri.
-            </p>
 
             <div className="mt-5 flex min-h-[230px] flex-col items-center justify-center rounded-3xl bg-slate-50 p-6 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-blue-600 shadow-sm">
@@ -200,62 +321,25 @@ export default function EditWarehousePage() {
               </div>
 
               <p className="mt-4 text-sm font-bold text-slate-800">
-                {warehouse.name}
+                {formData.name || "Depo adı"}
               </p>
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                {warehouse.city} / {warehouse.district}
+                {(formData.city || "-") + " / " + (formData.district || "-")}
               </p>
             </div>
-          </div>
+          </Card>
 
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <Card>
             <h2 className="text-lg font-bold text-slate-950">Kayıt Özeti</h2>
 
             <div className="mt-5 space-y-3">
-              <SummaryItem label="Depo Kodu" value={warehouse.code} />
-              <SummaryItem label="Depo Türü" value={warehouse.type} />
-              <SummaryItem label="Sorumlu" value={warehouse.manager} />
-              <SummaryItem
-                label="Kapasite"
-                value={warehouse.capacity.toLocaleString()}
-              />
-              <SummaryItem label="Durum" value={warehouse.status} />
+              <SummaryItem label="Depo Kodu" value={formData.code || "-"} />
+              <SummaryItem label="Depo Türü" value={formData.type || "-"} />
+              <SummaryItem label="Sorumlu" value={formData.manager || "-"} />
+              <SummaryItem label="Kapasite" value={formData.capacity.toLocaleString("tr-TR")} />
+              <SummaryItem label="Durum" value={formData.status === "ACTIVE" ? "Aktif" : "Pasif"} />
             </div>
-          </div>
-
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-950">Depo Durumu</h2>
-
-            <div className="mt-5 space-y-3">
-              <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 p-4">
-                <div>
-                  <p className="font-bold text-slate-900">Aktif</p>
-                  <p className="text-xs text-slate-500">
-                    Depo stok işlemlerinde kullanılabilir.
-                  </p>
-                </div>
-                <input
-                  type="radio"
-                  name="status-card"
-                  defaultChecked={warehouse.status === "Aktif"}
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-slate-200 bg-white p-4">
-                <div>
-                  <p className="font-bold text-slate-900">Pasif</p>
-                  <p className="text-xs text-slate-500">
-                    Depo geçici olarak işlem dışı bırakılır.
-                  </p>
-                </div>
-                <input
-                  type="radio"
-                  name="status-card"
-                  defaultChecked={warehouse.status === "Pasif"}
-                />
-              </label>
-            </div>
-          </div>
+          </Card>
 
           <div className="rounded-3xl border border-blue-200 bg-blue-50 p-5">
             <div className="flex gap-3">
@@ -263,14 +347,21 @@ export default function EditWarehousePage() {
               <div>
                 <h3 className="font-bold text-blue-900">Düzenleme notu</h3>
                 <p className="mt-2 text-sm leading-6 text-blue-800">
-                  Depo bilgileri güncellendiğinde mevcut ürün ve stok hareketleri
-                  korunur. Sadece depo kayıt bilgileri değişir.
+                  Depo bilgileri güncellendiğinde mevcut ürün ve stok hareketleri korunur.
                 </p>
               </div>
             </div>
           </div>
         </aside>
       </div>
+    </form>
+  );
+}
+
+function Card({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      {children}
     </div>
   );
 }
@@ -288,9 +379,7 @@ function SectionTitle({
 }) {
   return (
     <div className="mb-5 flex items-center gap-3">
-      <div
-        className={`flex h-11 w-11 items-center justify-center rounded-2xl ${color}`}
-      >
+      <div className={`flex h-11 w-11 items-center justify-center rounded-2xl ${color}`}>
         <Icon size={21} />
       </div>
       <div>
@@ -301,16 +390,10 @@ function SectionTitle({
   );
 }
 
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="text-sm font-semibold text-slate-700">{label}</span>
+      <span className="text-sm font-bold text-slate-800">{label}</span>
       <div className="mt-2">{children}</div>
     </label>
   );
@@ -320,7 +403,7 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4">
       <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-sm font-bold text-slate-900">{value}</p>
+      <p className="text-right text-sm font-bold text-slate-950">{value}</p>
     </div>
   );
 }

@@ -1,3 +1,5 @@
+"use client";
+
 import {
   ArrowLeft,
   Barcode,
@@ -8,56 +10,238 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
+import { useEffect, useState, useTransition } from "react";
+import { useParams, useRouter } from "next/navigation";
 
-const product = {
-  id: 1,
-  name: "Bosch Matkap Ucu Seti",
-  sku: "SKU-10024",
-  barcode: "86900010024",
-  category: "El Aletleri",
-  warehouse: "Merkez Depo",
-  stock: 128,
-  minStock: 30,
-  unit: "Adet",
-  purchasePrice: "240",
-  salePrice: "399",
-  status: "Aktif",
-  description:
-    "Profesyonel kullanım için uygun, farklı uç ölçülerinden oluşan dayanıklı matkap ucu seti.",
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type Warehouse = {
+  id: string;
+  name: string;
+  code: string;
+};
+
+type Product = {
+  id: string;
+  name: string;
+  sku: string;
+  barcode?: string | null;
+  category?: string | null;
+  unit: string;
+  minStock: number;
+  purchasePrice: string;
+  salePrice: string;
+  status: "ACTIVE" | "PASSIVE";
+  description?: string | null;
+  warehouseStocks: {
+    warehouseId: string;
+    quantity: number;
+    warehouse: {
+      id: string;
+      name: string;
+    };
+  }[];
 };
 
 export default function EditProductPage() {
+  const params = useParams();
+  const router = useRouter();
+
+  const productId = params.id as string;
+
+  const [isPending, startTransition] = useTransition();
+
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+
+  const [loading, setLoading] = useState(true);
+
+  const [formData, setFormData] = useState({
+    name: "",
+    sku: "",
+    barcode: "",
+    category: "",
+    warehouseId: "",
+    unit: "Adet",
+    minStock: 0,
+    purchasePrice: 0,
+    salePrice: 0,
+    description: "",
+    status: "ACTIVE",
+  });
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  async function fetchData() {
+    try {
+      const [productRes, warehouseRes] = await Promise.all([
+        fetch(`${API_URL}/products/${productId}`),
+        fetch(`${API_URL}/warehouses`),
+      ]);
+
+      if (!productRes.ok || !warehouseRes.ok) {
+        throw new Error();
+      }
+
+      const product: Product = await productRes.json();
+      const warehouseData = await warehouseRes.json();
+
+      setWarehouses(warehouseData);
+
+      setFormData({
+        name: product.name,
+        sku: product.sku,
+        barcode: product.barcode || "",
+        category: product.category || "",
+        warehouseId:
+          product.warehouseStocks[0]?.warehouseId || "",
+        unit: product.unit,
+        minStock: product.minStock,
+        purchasePrice: Number(product.purchasePrice),
+        salePrice: Number(product.salePrice),
+        description: product.description || "",
+        status: product.status,
+      });
+    } catch (error) {
+      console.error(error);
+      alert("Ürün bilgileri alınamadı.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleChange(
+    e: React.ChangeEvent<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >
+  ) {
+    const { name, value } = e.target;
+
+    setFormData((prev) => ({
+      ...prev,
+      [name]:
+        name === "minStock" ||
+        name === "purchasePrice" ||
+        name === "salePrice"
+          ? Number(value)
+          : value,
+    }));
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    startTransition(async () => {
+      try {
+        const payload = {
+          ...formData,
+          barcode: formData.barcode || undefined,
+          category: formData.category || undefined,
+          description: formData.description || undefined,
+        };
+
+        const res = await fetch(`${API_URL}/products/${productId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.message || "Ürün güncellenemedi.");
+        }
+
+        alert("Ürün başarıyla güncellendi.");
+
+        router.push(`/products/${productId}`);
+      } catch (error: any) {
+        console.error(error);
+        alert(error.message || "Bir hata oluştu.");
+      }
+    });
+  }
+
+  async function handleDelete() {
+    const confirmed = confirm(
+      "Bu ürünü silmek istediğinize emin misiniz?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch(`${API_URL}/products/${productId}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        throw new Error();
+      }
+
+      alert("Ürün başarıyla silindi.");
+
+      router.push("/products");
+    } catch (error) {
+      console.error(error);
+      alert("Ürün silinemedi.");
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm font-medium text-slate-500">
+        Ürün yükleniyor...
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-6">
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center">
         <div>
           <Link
-            href={`/products/${product.id}`}
+            href={`/products/${productId}`}
             className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-blue-600"
           >
             <ArrowLeft size={17} />
             Detaya Dön
           </Link>
 
-          <p className="text-sm font-medium text-blue-600">Ürün Düzenle</p>
+          <p className="text-sm font-medium text-blue-600">
+            Ürün Düzenle
+          </p>
+
           <h1 className="mt-1 text-2xl font-bold text-slate-950">
-            {product.name}
+            {formData.name}
           </h1>
+
           <p className="mt-1 text-sm text-slate-500">
-            Ürün bilgilerini, stok limitlerini, fiyat ve barkod verilerini
-            güncelleyin.
+            Ürün bilgilerini güncelleyin.
           </p>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">
-          <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-red-100 bg-white px-5 text-sm font-semibold text-red-600 transition hover:bg-red-50">
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-red-100 bg-white px-5 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+          >
             <Trash2 size={18} />
             Ürünü Sil
           </button>
 
-          <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700">
+          <button
+            type="submit"
+            disabled={isPending}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
+          >
             <Save size={18} />
-            Değişiklikleri Kaydet
+            {isPending
+              ? "Kaydediliyor..."
+              : "Değişiklikleri Kaydet"}
           </button>
         </div>
       </section>
@@ -75,31 +259,40 @@ export default function EditProductPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Ürün Adı">
                 <input
-                  defaultValue={product.name}
+                  name="name"
+                  value={formData.name}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
 
               <Field label="SKU Kodu">
                 <input
-                  defaultValue={product.sku}
+                  name="sku"
+                  value={formData.sku}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
 
               <Field label="Kategori">
-                <select defaultValue={product.category} className="input-style">
-                  <option>El Aletleri</option>
-                  <option>Sarf Malzeme</option>
-                  <option>İş Güvenliği</option>
-                  <option>Koruyucu Ekipman</option>
-                </select>
+                <input
+                  name="category"
+                  value={formData.category}
+                  onChange={handleChange}
+                  className="input-style"
+                />
               </Field>
 
               <Field label="Durum">
-                <select defaultValue={product.status} className="input-style">
-                  <option>Aktif</option>
-                  <option>Pasif</option>
+                <select
+                  name="status"
+                  value={formData.status}
+                  onChange={handleChange}
+                  className="input-style"
+                >
+                  <option value="ACTIVE">Aktif</option>
+                  <option value="PASSIVE">Pasif</option>
                 </select>
               </Field>
 
@@ -107,7 +300,9 @@ export default function EditProductPage() {
                 <Field label="Açıklama">
                   <textarea
                     rows={4}
-                    defaultValue={product.description}
+                    name="description"
+                    value={formData.description}
+                    onChange={handleChange}
                     className="textarea-style"
                   />
                 </Field>
@@ -120,20 +315,37 @@ export default function EditProductPage() {
               icon={Boxes}
               color="bg-emerald-50 text-emerald-600"
               title="Stok ve Depo Bilgileri"
-              description="Depo, birim, mevcut stok ve minimum stok limitini düzenleyin."
+              description="Depo, birim ve minimum stok bilgilerini düzenleyin."
             />
 
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Depo">
-                <select defaultValue={product.warehouse} className="input-style">
-                  <option>Merkez Depo</option>
-                  <option>Şube Depo</option>
-                  <option>Anadolu Depo</option>
+                <select
+                  name="warehouseId"
+                  value={formData.warehouseId}
+                  onChange={handleChange}
+                  className="input-style"
+                >
+                  <option value="">Depo seçin</option>
+
+                  {warehouses.map((warehouse) => (
+                    <option
+                      key={warehouse.id}
+                      value={warehouse.id}
+                    >
+                      {warehouse.name}
+                    </option>
+                  ))}
                 </select>
               </Field>
 
               <Field label="Birim">
-                <select defaultValue={product.unit} className="input-style">
+                <select
+                  name="unit"
+                  value={formData.unit}
+                  onChange={handleChange}
+                  className="input-style"
+                >
                   <option>Adet</option>
                   <option>Koli</option>
                   <option>Kg</option>
@@ -142,18 +354,12 @@ export default function EditProductPage() {
                 </select>
               </Field>
 
-              <Field label="Mevcut Stok">
-                <input
-                  type="number"
-                  defaultValue={product.stock}
-                  className="input-style"
-                />
-              </Field>
-
               <Field label="Minimum Stok Limiti">
                 <input
                   type="number"
-                  defaultValue={product.minStock}
+                  name="minStock"
+                  value={formData.minStock}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
@@ -165,27 +371,35 @@ export default function EditProductPage() {
               icon={Barcode}
               color="bg-violet-50 text-violet-600"
               title="Barkod ve Fiyat Bilgileri"
-              description="Barkod, alış fiyatı ve satış fiyatı bilgilerini düzenleyin."
+              description="Barkod, alış ve satış fiyatlarını düzenleyin."
             />
 
             <div className="grid gap-4 md:grid-cols-3">
               <Field label="Barkod">
                 <input
-                  defaultValue={product.barcode}
+                  name="barcode"
+                  value={formData.barcode}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
 
               <Field label="Alış Fiyatı">
                 <input
-                  defaultValue={product.purchasePrice}
+                  type="number"
+                  name="purchasePrice"
+                  value={formData.purchasePrice}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
 
               <Field label="Satış Fiyatı">
                 <input
-                  defaultValue={product.salePrice}
+                  type="number"
+                  name="salePrice"
+                  value={formData.salePrice}
+                  onChange={handleChange}
                   className="input-style"
                 />
               </Field>
@@ -195,10 +409,9 @@ export default function EditProductPage() {
 
         <aside className="space-y-6">
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-950">Ürün Görseli</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Mevcut ürün görselini değiştirin veya yeni görsel yükleyin.
-            </p>
+            <h2 className="text-lg font-bold text-slate-950">
+              Ürün Görseli
+            </h2>
 
             <div className="mt-5 flex min-h-[250px] flex-col items-center justify-center rounded-3xl border-2 border-dashed border-slate-200 bg-slate-50 p-6 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-blue-600 shadow-sm">
@@ -206,40 +419,13 @@ export default function EditProductPage() {
               </div>
 
               <p className="mt-4 text-sm font-bold text-slate-800">
-                Görseli değiştir
+                Görsel upload yakında
               </p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">
-                PNG, JPG veya WEBP formatında ürün görseli seçin.
-              </p>
-
-              <button className="mt-4 rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800">
-                Dosya Seç
-              </button>
             </div>
-          </div>
-
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-950">Özet</h2>
-
-            <div className="mt-5 space-y-3">
-              <SummaryItem label="Ürün" value={product.name} />
-              <SummaryItem label="SKU" value={product.sku} />
-              <SummaryItem label="Depo" value={product.warehouse} />
-              <SummaryItem label="Stok" value={`${product.stock} ${product.unit}`} />
-              <SummaryItem label="Minimum Limit" value={`${product.minStock} ${product.unit}`} />
-            </div>
-          </div>
-
-          <div className="rounded-3xl border border-blue-200 bg-blue-50 p-5">
-            <h3 className="font-bold text-blue-900">Düzenleme notu</h3>
-            <p className="mt-2 text-sm leading-6 text-blue-800">
-              Ürün bilgileri güncellendiğinde stok hareket geçmişi korunur.
-              Sadece ürünün temel kayıt bilgileri değişir.
-            </p>
           </div>
         </aside>
       </div>
-    </div>
+    </form>
   );
 }
 
@@ -261,9 +447,15 @@ function SectionTitle({
       >
         <Icon size={21} />
       </div>
+
       <div>
-        <h2 className="text-lg font-bold text-slate-950">{title}</h2>
-        <p className="text-sm text-slate-500">{description}</p>
+        <h2 className="text-lg font-bold text-slate-950">
+          {title}
+        </h2>
+
+        <p className="text-sm text-slate-500">
+          {description}
+        </p>
       </div>
     </div>
   );
@@ -278,17 +470,11 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="text-sm font-semibold text-slate-700">{label}</span>
+      <span className="text-sm font-semibold text-slate-700">
+        {label}
+      </span>
+
       <div className="mt-2">{children}</div>
     </label>
-  );
-}
-
-function SummaryItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-sm font-bold text-slate-900">{value}</p>
-    </div>
   );
 }

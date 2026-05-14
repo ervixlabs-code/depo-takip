@@ -12,65 +12,103 @@ import {
   Warehouse,
 } from "lucide-react";
 
-const criticalStocks = [
-  {
-    id: 1,
-    productId: 2,
-    product: "Makita Taşlama Diski",
-    sku: "SKU-10031",
-    barcode: "86900010031",
-    category: "Sarf Malzeme",
-    warehouse: "Şube Depo",
-    stock: 6,
-    minStock: 25,
-    shortage: 19,
-    priority: "Yüksek",
-    updatedAt: "Bugün 09:18",
-  },
-  {
-    id: 2,
-    productId: 3,
-    product: "Kaynak Maskesi",
-    sku: "SKU-10052",
-    barcode: "86900010052",
-    category: "İş Güvenliği",
-    warehouse: "Merkez Depo",
-    stock: 3,
-    minStock: 15,
-    shortage: 12,
-    priority: "Kritik",
-    updatedAt: "Dün 17:05",
-  },
-  {
-    id: 3,
-    productId: 5,
-    product: "Endüstriyel Gözlük",
-    sku: "SKU-10088",
-    barcode: "86900010088",
-    category: "Koruyucu Ekipman",
-    warehouse: "Merkez Depo",
-    stock: 18,
-    minStock: 30,
-    shortage: 12,
-    priority: "Orta",
-    updatedAt: "2 gün önce",
-  },
-];
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type CriticalStock = {
+  id: string;
+  productId: string;
+  product: string;
+  sku: string;
+  barcode?: string | null;
+  category?: string | null;
+  warehouseId: string;
+  warehouse: string;
+  stock: number;
+  minStock: number;
+  unit: string;
+  shortage: number;
+  priority: "Kritik" | "Yüksek" | "Orta";
+  updatedAt: string;
+};
+
+type PageProps = {
+  searchParams?: Promise<{
+    q?: string;
+    warehouse?: string;
+    priority?: string;
+  }>;
+};
+
+async function getCriticalStocks(): Promise<CriticalStock[]> {
+  const res = await fetch(`${API_URL}/warehouse-stocks/critical`, {
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    throw new Error("Kritik stoklar alınamadı.");
+  }
+
+  return res.json();
+}
 
 function getPriorityClass(priority: string) {
   if (priority === "Kritik") return "bg-red-50 text-red-700 ring-red-200";
-  if (priority === "Yüksek") return "bg-orange-50 text-orange-700 ring-orange-200";
+  if (priority === "Yüksek")
+    return "bg-orange-50 text-orange-700 ring-orange-200";
   return "bg-yellow-50 text-yellow-700 ring-yellow-200";
 }
 
 function getProgressColor(stock: number, minStock: number) {
-  const percent = (stock / minStock) * 100;
+  const percent = minStock > 0 ? (stock / minStock) * 100 : 100;
   if (percent <= 30) return "bg-red-500";
   if (percent <= 60) return "bg-orange-500";
   return "bg-yellow-500";
 }
 
-export default function CriticalStocksPage() {
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+export default async function CriticalStocksPage({ searchParams }: PageProps) {
+  const params = await searchParams;
+
+  const q = params?.q?.toLowerCase().trim() ?? "";
+  const warehouse = params?.warehouse ?? "all";
+  const priority = params?.priority ?? "all";
+
+  const criticalStocks = await getCriticalStocks();
+
+  const warehouses = Array.from(
+    new Set(criticalStocks.map((item) => item.warehouse))
+  );
+
+  const filteredStocks = criticalStocks.filter((item) => {
+    const matchesSearch =
+      !q ||
+      item.product.toLowerCase().includes(q) ||
+      item.sku.toLowerCase().includes(q) ||
+      item.barcode?.toLowerCase().includes(q);
+
+    const matchesWarehouse =
+      warehouse === "all" || item.warehouse === warehouse;
+
+    const matchesPriority =
+      priority === "all" || item.priority === priority;
+
+    return matchesSearch && matchesWarehouse && matchesPriority;
+  });
+
+  const criticalCount = criticalStocks.filter(
+    (item) => item.priority === "Kritik"
+  ).length;
+
+  const highCount = criticalStocks.filter(
+    (item) => item.priority === "Yüksek"
+  ).length;
+
   return (
     <div className="space-y-6">
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-red-100 bg-white p-5 shadow-sm lg:flex-row lg:items-center">
@@ -80,8 +118,7 @@ export default function CriticalStocksPage() {
             Kritik Stoklar
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Minimum stok seviyesinin altına düşen ürünleri takip edin ve hızlıca
-            stok girişi oluşturun.
+            Minimum stok seviyesinin altına düşen ürünleri takip edin.
           </p>
         </div>
 
@@ -98,48 +135,63 @@ export default function CriticalStocksPage() {
         <SummaryCard
           icon={ShieldAlert}
           title="Kritik Ürün"
-          value="23"
+          value={String(criticalStocks.length)}
           description="Minimum limit altında"
           color="bg-red-50 text-red-600"
         />
         <SummaryCard
           icon={AlertTriangle}
           title="Yüksek Öncelik"
-          value="8"
+          value={String(highCount)}
           description="Acil aksiyon gerekli"
           color="bg-orange-50 text-orange-600"
         />
         <SummaryCard
           icon={Bell}
-          title="Uyarı Bildirimi"
-          value="15"
-          description="Bugün oluşan uyarı"
+          title="Kritik Seviye"
+          value={String(criticalCount)}
+          description="En riskli stoklar"
           color="bg-blue-50 text-blue-600"
         />
       </section>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <form
+        action="/critical-stocks"
+        className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
         <div className="grid gap-3 lg:grid-cols-[1fr_220px_220px_auto]">
-          <div className="flex h-11 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4">
+          <div className="flex h-11 items-center gap-3 rounded-xl border border-slate-300 bg-white px-4">
             <Search size={18} className="text-slate-400" />
             <input
+              name="q"
+              defaultValue={params?.q ?? ""}
               placeholder="Ürün, SKU veya barkod ara..."
-              className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
+              className="w-full bg-transparent text-sm font-semibold text-slate-900 outline-none placeholder:text-slate-400"
             />
           </div>
 
-          <select className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none">
-            <option>Tüm Depolar</option>
-            <option>Merkez Depo</option>
-            <option>Şube Depo</option>
-            <option>Anadolu Depo</option>
+          <select
+            name="warehouse"
+            defaultValue={warehouse}
+            className="h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 outline-none"
+          >
+            <option value="all">Tüm Depolar</option>
+            {warehouses.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
           </select>
 
-          <select className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none">
-            <option>Tüm Öncelikler</option>
-            <option>Kritik</option>
-            <option>Yüksek</option>
-            <option>Orta</option>
+          <select
+            name="priority"
+            defaultValue={priority}
+            className="h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 outline-none"
+          >
+            <option value="all">Tüm Öncelikler</option>
+            <option value="Kritik">Kritik</option>
+            <option value="Yüksek">Yüksek</option>
+            <option value="Orta">Orta</option>
           </select>
 
           <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800">
@@ -147,7 +199,7 @@ export default function CriticalStocksPage() {
             Filtrele
           </button>
         </div>
-      </section>
+      </form>
 
       <section className="hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:block">
         <div className="overflow-x-auto">
@@ -167,7 +219,7 @@ export default function CriticalStocksPage() {
             </thead>
 
             <tbody className="divide-y divide-slate-200">
-              {criticalStocks.map((item) => {
+              {filteredStocks.map((item) => {
                 const percent = Math.min((item.stock / item.minStock) * 100, 100);
 
                 return (
@@ -186,7 +238,7 @@ export default function CriticalStocksPage() {
                             {item.product}
                           </p>
                           <p className="text-xs text-slate-400">
-                            {item.sku} • {item.barcode}
+                            {item.sku} • {item.barcode ?? "-"}
                           </p>
                         </div>
                       </Link>
@@ -197,13 +249,13 @@ export default function CriticalStocksPage() {
                     </td>
 
                     <td className="px-5 py-4 text-slate-600">
-                      {item.category}
+                      {item.category ?? "-"}
                     </td>
 
                     <td className="px-5 py-4">
                       <div className="w-[120px]">
                         <p className="mb-2 font-bold text-red-600">
-                          {item.stock} adet
+                          {item.stock} {item.unit}
                         </p>
                         <div className="h-2 overflow-hidden rounded-full bg-slate-200">
                           <div
@@ -218,11 +270,11 @@ export default function CriticalStocksPage() {
                     </td>
 
                     <td className="px-5 py-4 font-semibold text-slate-700">
-                      {item.minStock} adet
+                      {item.minStock} {item.unit}
                     </td>
 
                     <td className="px-5 py-4 font-black text-red-600">
-                      {item.shortage} adet
+                      {item.shortage} {item.unit}
                     </td>
 
                     <td className="px-5 py-4">
@@ -236,7 +288,7 @@ export default function CriticalStocksPage() {
                     </td>
 
                     <td className="px-5 py-4 text-slate-500">
-                      {item.updatedAt}
+                      {formatDate(item.updatedAt)}
                     </td>
 
                     <td className="px-5 py-4">
@@ -249,7 +301,7 @@ export default function CriticalStocksPage() {
                         </Link>
 
                         <Link
-                          href="/stock-in"
+                          href={`/stock-in?productId=${item.productId}&warehouseId=${item.warehouseId}`}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-100 text-emerald-600 hover:bg-emerald-50"
                         >
                           <ArrowDownToLine size={17} />
@@ -261,11 +313,17 @@ export default function CriticalStocksPage() {
               })}
             </tbody>
           </table>
+
+          {filteredStocks.length === 0 && (
+            <div className="p-8 text-center text-sm font-medium text-slate-500">
+              Kritik stok kaydı bulunamadı.
+            </div>
+          )}
         </div>
       </section>
 
       <section className="space-y-4 lg:hidden">
-        {criticalStocks.map((item) => {
+        {filteredStocks.map((item) => {
           const percent = Math.min((item.stock / item.minStock) * 100, 100);
 
           return (
@@ -281,7 +339,7 @@ export default function CriticalStocksPage() {
                 <div className="min-w-0 flex-1">
                   <h3 className="font-bold text-slate-950">{item.product}</h3>
                   <p className="mt-1 text-xs text-slate-400">
-                    {item.sku} • {item.barcode}
+                    {item.sku} • {item.barcode ?? "-"}
                   </p>
                 </div>
 
@@ -296,7 +354,11 @@ export default function CriticalStocksPage() {
 
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <MiniInfo icon={Warehouse} label="Depo" value={item.warehouse} />
-                <MiniInfo icon={Boxes} label="Eksik" value={`${item.shortage} adet`} />
+                <MiniInfo
+                  icon={Boxes}
+                  label="Eksik"
+                  value={`${item.shortage} ${item.unit}`}
+                />
               </div>
 
               <div className="mt-4 rounded-2xl bg-red-50 p-4">
@@ -330,7 +392,7 @@ export default function CriticalStocksPage() {
                 </Link>
 
                 <Link
-                  href="/stock-in"
+                  href={`/stock-in?productId=${item.productId}&warehouseId=${item.warehouseId}`}
                   className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-3 py-2 text-sm font-semibold text-white"
                 >
                   <ArrowDownToLine size={16} />

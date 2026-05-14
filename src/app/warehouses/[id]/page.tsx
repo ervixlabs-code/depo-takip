@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
   Activity,
   ArrowLeft,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Boxes,
   Building2,
   CalendarDays,
@@ -14,47 +17,62 @@ import {
   Warehouse,
 } from "lucide-react";
 
-const warehouse = {
-  id: 1,
-  name: "Merkez Depo",
-  code: "WH-001",
-  type: "Merkez Depo",
-  city: "İstanbul",
-  district: "Başakşehir",
-  address: "Başakşehir Mah. Depo Cad. No: 24 İstanbul",
-  manager: "Ahmet Yılmaz",
-  phone: "+90 532 000 00 00",
-  email: "ahmet.yilmaz@mail.com",
-  capacity: 25000,
-  totalProducts: 842,
-  totalStock: 18342,
-  fillRate: 72,
-  status: "Aktif",
-  updatedAt: "Bugün 10:24",
-  description:
-    "Ana operasyon merkezi olarak kullanılan depo. Stok giriş, çıkış ve transfer süreçleri buradan yönetilir.",
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type WarehouseDetail = {
+  id: string;
+  name: string;
+  code: string;
+  type?: string | null;
+  city?: string | null;
+  district?: string | null;
+  address?: string | null;
+  manager?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  capacity: number;
+  description?: string | null;
+  status: "ACTIVE" | "PASSIVE";
+  updatedAt: string;
+  stocks: {
+    id: string;
+    quantity: number;
+    product: {
+      id: string;
+      name: string;
+      sku: string;
+      unit: string;
+    };
+  }[];
+  movements: {
+    id: string;
+    type: "IN" | "OUT";
+    quantity: number;
+    previousQuantity: number;
+    nextQuantity: number;
+    createdAt: string;
+    product: {
+      id: string;
+      name: string;
+      sku: string;
+      unit: string;
+    };
+  }[];
 };
 
-const recentActivities = [
-  {
-    id: 1,
-    title: "Stok girişi yapıldı",
-    description: "Bosch Matkap Ucu Seti için 120 adet giriş yapıldı.",
-    date: "Bugün 10:42",
-  },
-  {
-    id: 2,
-    title: "Transfer oluşturuldu",
-    description: "Merkez Depo → Anadolu Depo transferi başlatıldı.",
-    date: "Dün 16:20",
-  },
-  {
-    id: 3,
-    title: "Stok çıkışı yapıldı",
-    description: "Makita Taşlama Diski için 34 adet çıkış yapıldı.",
-    date: "2 gün önce",
-  },
-];
+async function getWarehouse(id: string): Promise<WarehouseDetail> {
+  const res = await fetch(`${API_URL}/warehouses/${id}`, {
+    cache: "no-store",
+  });
+
+  if (res.status === 404) notFound();
+
+  if (!res.ok) {
+    throw new Error("Depo detayı alınamadı.");
+  }
+
+  return res.json();
+}
 
 function getFillColor(rate: number) {
   if (rate >= 70) return "bg-emerald-500";
@@ -62,7 +80,38 @@ function getFillColor(rate: number) {
   return "bg-red-500";
 }
 
-export default function WarehouseDetailPage() {
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+function getMovementTitle(type: "IN" | "OUT") {
+  return type === "IN" ? "Stok girişi yapıldı" : "Stok çıkışı yapıldı";
+}
+
+export default async function WarehouseDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const warehouse = await getWarehouse(id);
+
+  const totalProducts = warehouse.stocks.length;
+  const totalStock = warehouse.stocks.reduce(
+    (sum, stock) => sum + stock.quantity,
+    0
+  );
+
+  const fillRate =
+    warehouse.capacity > 0
+      ? Math.min(Math.round((totalStock / warehouse.capacity) * 100), 100)
+      : 0;
+
+  const statusLabel = warehouse.status === "ACTIVE" ? "Aktif" : "Pasif";
+
   return (
     <div className="space-y-6">
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center">
@@ -80,8 +129,7 @@ export default function WarehouseDetailPage() {
             {warehouse.name}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Depo bilgilerini, kapasite durumunu ve son operasyonları
-            görüntüleyin.
+            Depo bilgilerini, kapasite durumunu ve son operasyonları görüntüleyin.
           </p>
         </div>
 
@@ -100,29 +148,29 @@ export default function WarehouseDetailPage() {
             <SummaryCard
               icon={Package}
               title="Toplam Ürün"
-              value={warehouse.totalProducts.toString()}
+              value={totalProducts.toString()}
               description="Depoya bağlı ürün"
               color="bg-blue-50 text-blue-600"
             />
             <SummaryCard
               icon={Boxes}
               title="Toplam Stok"
-              value={warehouse.totalStock.toLocaleString()}
-              description="Toplam adet"
+              value={totalStock.toLocaleString("tr-TR")}
+              description="Toplam stok"
               color="bg-emerald-50 text-emerald-600"
             />
             <SummaryCard
               icon={Warehouse}
               title="Kapasite"
-              value={warehouse.capacity.toLocaleString()}
+              value={warehouse.capacity.toLocaleString("tr-TR")}
               description="Maksimum kapasite"
               color="bg-violet-50 text-violet-600"
             />
             <SummaryCard
               icon={CalendarDays}
               title="Güncelleme"
-              value={warehouse.updatedAt}
-              description="Son işlem"
+              value={formatDate(warehouse.updatedAt)}
+              description="Son güncelleme"
               color="bg-orange-50 text-orange-600"
             />
           </div>
@@ -138,15 +186,15 @@ export default function WarehouseDetailPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <InfoCard label="Depo Adı" value={warehouse.name} />
               <InfoCard label="Depo Kodu" value={warehouse.code} />
-              <InfoCard label="Depo Türü" value={warehouse.type} />
-              <InfoCard label="Durum" value={warehouse.status} />
+              <InfoCard label="Depo Türü" value={warehouse.type ?? "-"} />
+              <InfoCard label="Durum" value={statusLabel} />
 
               <div className="md:col-span-2 rounded-2xl bg-slate-50 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Açıklama
                 </p>
                 <p className="mt-2 text-sm leading-6 text-slate-700">
-                  {warehouse.description}
+                  {warehouse.description || "Açıklama girilmemiş."}
                 </p>
               </div>
             </div>
@@ -161,15 +209,15 @@ export default function WarehouseDetailPage() {
             />
 
             <div className="grid gap-4 md:grid-cols-2">
-              <InfoCard label="Şehir" value={warehouse.city} />
-              <InfoCard label="İlçe" value={warehouse.district} />
+              <InfoCard label="Şehir" value={warehouse.city ?? "-"} />
+              <InfoCard label="İlçe" value={warehouse.district ?? "-"} />
 
               <div className="md:col-span-2 rounded-2xl bg-slate-50 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Açık Adres
                 </p>
                 <p className="mt-2 text-sm leading-6 text-slate-700">
-                  {warehouse.address}
+                  {warehouse.address || "Adres girilmemiş."}
                 </p>
               </div>
             </div>
@@ -187,7 +235,7 @@ export default function WarehouseDetailPage() {
               </div>
 
               <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-200">
-                {warehouse.fillRate}% dolu
+                {fillRate}% dolu
               </span>
             </div>
 
@@ -197,19 +245,52 @@ export default function WarehouseDetailPage() {
                   Kullanılan Kapasite
                 </span>
                 <span className="font-bold text-slate-950">
-                  {warehouse.totalStock.toLocaleString()} /{" "}
-                  {warehouse.capacity.toLocaleString()}
+                  {totalStock.toLocaleString("tr-TR")} /{" "}
+                  {warehouse.capacity.toLocaleString("tr-TR")}
                 </span>
               </div>
 
               <div className="h-3 overflow-hidden rounded-full bg-slate-200">
                 <div
-                  className={`h-full rounded-full ${getFillColor(
-                    warehouse.fillRate
-                  )}`}
-                  style={{ width: `${warehouse.fillRate}%` }}
+                  className={`h-full rounded-full ${getFillColor(fillRate)}`}
+                  style={{ width: `${fillRate}%` }}
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <SectionTitle
+              icon={Package}
+              color="bg-blue-50 text-blue-600"
+              title="Depodaki Ürünler"
+              description="Bu depoda kayıtlı ürün ve miktarları."
+            />
+
+            <div className="space-y-3">
+              {warehouse.stocks.length === 0 ? (
+                <EmptyText text="Bu depoda henüz ürün stoğu yok." />
+              ) : (
+                warehouse.stocks.map((stock) => (
+                  <Link
+                    key={stock.id}
+                    href={`/products/${stock.product.id}`}
+                    className="flex items-center justify-between rounded-2xl border border-slate-200 p-4 hover:bg-slate-50"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-950">
+                        {stock.product.name}
+                      </p>
+                      <p className="text-sm text-slate-500">
+                        {stock.product.sku}
+                      </p>
+                    </div>
+                    <p className="font-black text-slate-950">
+                      {stock.quantity} {stock.product.unit}
+                    </p>
+                  </Link>
+                ))
+              )}
             </div>
           </div>
 
@@ -222,27 +303,49 @@ export default function WarehouseDetailPage() {
             />
 
             <div className="space-y-3">
-              {recentActivities.map((activity) => (
-                <div
-                  key={activity.id}
-                  className="rounded-2xl border border-slate-200 p-4"
-                >
-                  <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                    <div>
-                      <p className="font-bold text-slate-950">
-                        {activity.title}
-                      </p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {activity.description}
-                      </p>
-                    </div>
+              {warehouse.movements.length === 0 ? (
+                <EmptyText text="Bu depoda henüz stok hareketi yok." />
+              ) : (
+                warehouse.movements.slice(0, 5).map((movement) => {
+                  const Icon =
+                    movement.type === "IN" ? ArrowDownToLine : ArrowUpFromLine;
 
-                    <p className="text-sm font-semibold text-slate-400">
-                      {activity.date}
-                    </p>
-                  </div>
-                </div>
-              ))}
+                  return (
+                    <div
+                      key={movement.id}
+                      className="rounded-2xl border border-slate-200 p-4"
+                    >
+                      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                        <div className="flex gap-3">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                              movement.type === "IN"
+                                ? "bg-emerald-50 text-emerald-600"
+                                : "bg-red-50 text-red-600"
+                            }`}
+                          >
+                            <Icon size={18} />
+                          </div>
+
+                          <div>
+                            <p className="font-bold text-slate-950">
+                              {getMovementTitle(movement.type)}
+                            </p>
+                            <p className="mt-1 text-sm text-slate-500">
+                              {movement.product.name} için {movement.quantity}{" "}
+                              {movement.product.unit}
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="text-sm font-semibold text-slate-400">
+                          {formatDate(movement.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </section>
@@ -258,7 +361,7 @@ export default function WarehouseDetailPage() {
                 {warehouse.name}
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                {warehouse.city} / {warehouse.district}
+                {(warehouse.city ?? "-") + " / " + (warehouse.district ?? "-")}
               </p>
             </div>
           </div>
@@ -272,9 +375,9 @@ export default function WarehouseDetailPage() {
             />
 
             <div className="space-y-3">
-              <InfoCard label="Ad Soyad" value={warehouse.manager} />
-              <InfoCard label="Telefon" value={warehouse.phone} />
-              <InfoCard label="E-posta" value={warehouse.email} />
+              <InfoCard label="Ad Soyad" value={warehouse.manager ?? "-"} />
+              <InfoCard label="Telefon" value={warehouse.phone ?? "-"} />
+              <InfoCard label="E-posta" value={warehouse.email ?? "-"} />
             </div>
           </div>
 
@@ -283,20 +386,48 @@ export default function WarehouseDetailPage() {
 
             <div className="mt-5 space-y-3">
               <QuickInfo icon={Warehouse} label="Depo Kodu" value={warehouse.code} />
-              <QuickInfo icon={MapPin} label="Konum" value={warehouse.city} />
-              <QuickInfo icon={Phone} label="İletişim" value={warehouse.phone} />
-              <QuickInfo icon={ShieldCheck} label="Durum" value={warehouse.status} />
+              <QuickInfo icon={MapPin} label="Konum" value={warehouse.city ?? "-"} />
+              <QuickInfo icon={Phone} label="İletişim" value={warehouse.phone ?? "-"} />
+              <QuickInfo icon={ShieldCheck} label="Durum" value={statusLabel} />
             </div>
           </div>
 
-          <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5">
+          <div
+            className={`rounded-3xl border p-5 ${
+              warehouse.status === "ACTIVE"
+                ? "border-emerald-200 bg-emerald-50"
+                : "border-red-200 bg-red-50"
+            }`}
+          >
             <div className="flex gap-3">
-              <ShieldCheck className="mt-0.5 text-emerald-600" size={22} />
+              <ShieldCheck
+                className={`mt-0.5 ${
+                  warehouse.status === "ACTIVE"
+                    ? "text-emerald-600"
+                    : "text-red-600"
+                }`}
+                size={22}
+              />
               <div>
-                <h3 className="font-bold text-emerald-900">Aktif depo</h3>
-                <p className="mt-2 text-sm leading-6 text-emerald-800">
-                  Bu depo stok giriş, çıkış ve transfer işlemlerinde aktif olarak
-                  kullanılabilir.
+                <h3
+                  className={`font-bold ${
+                    warehouse.status === "ACTIVE"
+                      ? "text-emerald-900"
+                      : "text-red-900"
+                  }`}
+                >
+                  {statusLabel} depo
+                </h3>
+                <p
+                  className={`mt-2 text-sm leading-6 ${
+                    warehouse.status === "ACTIVE"
+                      ? "text-emerald-800"
+                      : "text-red-800"
+                  }`}
+                >
+                  {warehouse.status === "ACTIVE"
+                    ? "Bu depo stok giriş ve çıkış işlemlerinde aktif olarak kullanılabilir."
+                    : "Bu depo pasif durumda. Stok işlemlerinde kullanımını kontrol edin."}
                 </p>
               </div>
             </div>
@@ -339,7 +470,7 @@ function InfoCard({ label, value }: { label: string; value: string }) {
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
         {label}
       </p>
-      <p className="mt-2 font-bold text-slate-900">{value}</p>
+      <p className="mt-2 break-words font-bold text-slate-900">{value}</p>
     </div>
   );
 }
@@ -389,6 +520,14 @@ function QuickInfo({
         <p className="text-xs text-slate-400">{label}</p>
         <p className="truncate text-sm font-bold text-slate-900">{value}</p>
       </div>
+    </div>
+  );
+}
+
+function EmptyText({ text }: { text: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm font-medium text-slate-500">
+      {text}
     </div>
   );
 }

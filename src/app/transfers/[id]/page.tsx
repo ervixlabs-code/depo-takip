@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -15,67 +16,142 @@ import {
   XCircle,
 } from "lucide-react";
 
-const transfer = {
-  id: 1,
-  code: "TRF-2026-0001",
-  product: "Bosch Matkap Ucu Seti",
-  sku: "SKU-10024",
-  barcode: "86900010024",
-  category: "El Aletleri",
-  fromWarehouse: "Merkez Depo",
-  toWarehouse: "Anadolu Depo",
-  fromLocation: "A-12 / Raf 3",
-  toLocation: "B-04 / Raf 1",
-  quantity: 80,
-  unit: "Adet",
-  status: "Tamamlandı",
-  date: "2026-05-11",
-  responsible: "Ahmet Yılmaz",
-  documentNo: "TRF-2026-0001",
-  note: "Anadolu Depo stok ihtiyacı için merkez depodan transfer yapıldı.",
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type TransferStatus = "PENDING" | "COMPLETED" | "CANCELLED";
+
+type Transfer = {
+  id: string;
+  code: string;
+  quantity: number;
+  unit: string;
+  status: TransferStatus;
+  fromLocation?: string | null;
+  toLocation?: string | null;
+  responsible?: string | null;
+  documentNo?: string | null;
+  transferDate?: string | null;
+  note?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
+  product: {
+    id: string;
+    name: string;
+    sku: string;
+    barcode?: string | null;
+    category?: string | null;
+  };
+  fromWarehouse: {
+    id: string;
+    name: string;
+    code: string;
+  };
+  toWarehouse: {
+    id: string;
+    name: string;
+    code: string;
+  };
 };
 
-const timeline = [
-  {
-    id: 1,
-    title: "Transfer oluşturuldu",
-    description: "Transfer kaydı sistemde oluşturuldu.",
-    date: "Bugün 09:30",
-  },
-  {
-    id: 2,
-    title: "Kaynak depodan çıkış yapıldı",
-    description: "Merkez Depo stoğundan 80 adet düşüldü.",
-    date: "Bugün 10:10",
-  },
-  {
-    id: 3,
-    title: "Hedef depoya giriş yapıldı",
-    description: "Anadolu Depo stoğuna 80 adet eklendi.",
-    date: "Bugün 11:20",
-  },
-];
+async function getTransfer(id: string): Promise<Transfer> {
+  const res = await fetch(`${API_URL}/transfers/${id}`, {
+    cache: "no-store",
+  });
 
-function getStatusClass(status: string) {
-  if (status === "Tamamlandı") {
+  if (res.status === 404) notFound();
+
+  if (!res.ok) {
+    throw new Error("Transfer detayı alınamadı.");
+  }
+
+  return res.json();
+}
+
+function getStatusLabel(status: TransferStatus) {
+  if (status === "COMPLETED") return "Tamamlandı";
+  if (status === "PENDING") return "Beklemede";
+  return "İptal";
+}
+
+function getStatusClass(status: TransferStatus) {
+  if (status === "COMPLETED") {
     return "bg-emerald-50 text-emerald-700 ring-emerald-200";
   }
 
-  if (status === "Beklemede") {
+  if (status === "PENDING") {
     return "bg-orange-50 text-orange-700 ring-orange-200";
   }
 
   return "bg-red-50 text-red-700 ring-red-200";
 }
 
-function getStatusIcon(status: string) {
-  if (status === "Tamamlandı") return CheckCircle2;
-  if (status === "Beklemede") return Clock3;
+function getStatusIcon(status: TransferStatus) {
+  if (status === "COMPLETED") return CheckCircle2;
+  if (status === "PENDING") return Clock3;
   return XCircle;
 }
 
-export default function TransferDetailPage() {
+function formatDate(date?: string | null) {
+  if (!date) return "-";
+
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+function buildTimeline(transfer: Transfer) {
+  const timeline = [
+    {
+      id: "created",
+      title: "Transfer oluşturuldu",
+      description: "Transfer kaydı sistemde oluşturuldu.",
+      date: transfer.createdAt,
+    },
+  ];
+
+  if (transfer.status === "COMPLETED") {
+    timeline.push(
+      {
+        id: "out",
+        title: "Kaynak depodan çıkış yapıldı",
+        description: `${transfer.fromWarehouse.name} stoğundan ${transfer.quantity} ${transfer.unit} düşüldü.`,
+        date: transfer.completedAt ?? transfer.updatedAt,
+      },
+      {
+        id: "in",
+        title: "Hedef depoya giriş yapıldı",
+        description: `${transfer.toWarehouse.name} stoğuna ${transfer.quantity} ${transfer.unit} eklendi.`,
+        date: transfer.completedAt ?? transfer.updatedAt,
+      }
+    );
+  }
+
+  if (transfer.status === "CANCELLED") {
+    timeline.push({
+      id: "cancelled",
+      title: "Transfer iptal edildi",
+      description: "Transfer işlemi iptal edildi.",
+      date: transfer.cancelledAt ?? transfer.updatedAt,
+    });
+  }
+
+  return timeline;
+}
+
+export default async function TransferDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const transfer = await getTransfer(id);
+
   const StatusIcon = getStatusIcon(transfer.status);
+  const statusLabel = getStatusLabel(transfer.status);
+  const timeline = buildTimeline(transfer);
 
   return (
     <div className="space-y-6">
@@ -98,21 +174,23 @@ export default function TransferDetailPage() {
           </p>
         </div>
 
-        <Link
-          href={`/transfers/${transfer.id}/edit`}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
-        >
-          <Edit size={18} />
-          Transferi Düzenle
-        </Link>
+        {transfer.status !== "COMPLETED" && (
+          <Link
+            href={`/transfers/${transfer.id}/edit`}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+          >
+            <Edit size={18} />
+            Transferi Düzenle
+          </Link>
+        )}
       </section>
 
       <section className="grid gap-4 md:grid-cols-4">
         <SummaryCard
           icon={Package}
           title="Ürün"
-          value={transfer.product}
-          description={transfer.sku}
+          value={transfer.product.name}
+          description={transfer.product.sku}
           color="bg-blue-50 text-blue-600"
         />
         <SummaryCard
@@ -125,14 +203,14 @@ export default function TransferDetailPage() {
         <SummaryCard
           icon={CalendarDays}
           title="Tarih"
-          value={transfer.date}
+          value={formatDate(transfer.transferDate ?? transfer.createdAt)}
           description="Transfer tarihi"
           color="bg-orange-50 text-orange-600"
         />
         <SummaryCard
           icon={Truck}
           title="Durum"
-          value={transfer.status}
+          value={statusLabel}
           description="Transfer durumu"
           color="bg-emerald-50 text-emerald-600"
         />
@@ -151,8 +229,8 @@ export default function TransferDetailPage() {
             <div className="grid gap-4 md:grid-cols-[1fr_auto_1fr] md:items-center">
               <RouteCard
                 title="Kaynak Depo"
-                warehouse={transfer.fromWarehouse}
-                location={transfer.fromLocation}
+                warehouse={transfer.fromWarehouse.name}
+                location={transfer.fromLocation || "-"}
               />
 
               <div className="flex justify-center">
@@ -163,8 +241,8 @@ export default function TransferDetailPage() {
 
               <RouteCard
                 title="Hedef Depo"
-                warehouse={transfer.toWarehouse}
-                location={transfer.toLocation}
+                warehouse={transfer.toWarehouse.name}
+                location={transfer.toLocation || "-"}
               />
             </div>
           </div>
@@ -178,12 +256,15 @@ export default function TransferDetailPage() {
             />
 
             <div className="grid gap-4 md:grid-cols-2">
-              <InfoCard label="Ürün Adı" value={transfer.product} />
-              <InfoCard label="SKU" value={transfer.sku} />
-              <InfoCard label="Barkod" value={transfer.barcode} />
-              <InfoCard label="Kategori" value={transfer.category} />
-              <InfoCard label="Miktar" value={`${transfer.quantity} ${transfer.unit}`} />
-              <InfoCard label="Belge No" value={transfer.documentNo} />
+              <InfoCard label="Ürün Adı" value={transfer.product.name} />
+              <InfoCard label="SKU" value={transfer.product.sku} />
+              <InfoCard label="Barkod" value={transfer.product.barcode || "-"} />
+              <InfoCard label="Kategori" value={transfer.product.category || "-"} />
+              <InfoCard
+                label="Miktar"
+                value={`${transfer.quantity} ${transfer.unit}`}
+              />
+              <InfoCard label="Belge No" value={transfer.documentNo || "-"} />
             </div>
           </div>
 
@@ -209,7 +290,7 @@ export default function TransferDetailPage() {
                       </p>
                     </div>
                     <p className="text-sm font-semibold text-slate-400">
-                      {item.date}
+                      {formatDate(item.date)}
                     </p>
                   </div>
                 </div>
@@ -220,7 +301,9 @@ export default function TransferDetailPage() {
 
         <aside className="space-y-6">
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-950">Transfer Durumu</h2>
+            <h2 className="text-lg font-bold text-slate-950">
+              Transfer Durumu
+            </h2>
 
             <div className="mt-5 flex items-center gap-3 rounded-3xl bg-slate-50 p-5">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-blue-600 shadow-sm">
@@ -234,7 +317,7 @@ export default function TransferDetailPage() {
                   )}`}
                 >
                   <StatusIcon size={14} />
-                  {transfer.status}
+                  {statusLabel}
                 </span>
                 <p className="mt-2 text-sm text-slate-500">
                   Transfer işlem durumu
@@ -251,7 +334,7 @@ export default function TransferDetailPage() {
               description="Transferden sorumlu kişi."
             />
 
-            <InfoCard label="Ad Soyad" value={transfer.responsible} />
+            <InfoCard label="Ad Soyad" value={transfer.responsible || "-"} />
           </div>
 
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -263,7 +346,7 @@ export default function TransferDetailPage() {
             />
 
             <p className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-              {transfer.note}
+              {transfer.note || "Not girilmemiş."}
             </p>
           </div>
 
@@ -327,7 +410,9 @@ function SummaryCard({
         <Icon size={21} />
       </div>
       <p className="mt-4 text-sm font-medium text-slate-500">{title}</p>
-      <h3 className="mt-1 truncate text-xl font-bold text-slate-950">{value}</h3>
+      <h3 className="mt-1 truncate text-xl font-bold text-slate-950">
+        {value}
+      </h3>
       <p className="mt-1 text-xs text-slate-400">{description}</p>
     </div>
   );
@@ -339,7 +424,7 @@ function InfoCard({ label, value }: { label: string; value: string }) {
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
         {label}
       </p>
-      <p className="mt-2 font-bold text-slate-900">{value}</p>
+      <p className="mt-2 break-words font-bold text-slate-900">{value}</p>
     </div>
   );
 }

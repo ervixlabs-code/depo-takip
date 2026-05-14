@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { revalidatePath } from "next/cache";
 import {
   Download,
   Eye,
@@ -10,68 +11,86 @@ import {
   Trash2,
 } from "lucide-react";
 
-const products = [
-  {
-    id: 1,
-    name: "Bosch Matkap Ucu Seti",
-    sku: "SKU-10024",
-    barcode: "86900010024",
-    category: "El Aletleri",
-    warehouse: "Merkez Depo",
-    stock: 128,
-    minStock: 30,
-    status: "Yeterli",
-    updatedAt: "Bugün 10:42",
-  },
-  {
-    id: 2,
-    name: "Makita Taşlama Diski",
-    sku: "SKU-10031",
-    barcode: "86900010031",
-    category: "Sarf Malzeme",
-    warehouse: "Şube Depo",
-    stock: 6,
-    minStock: 25,
-    status: "Kritik",
-    updatedAt: "Bugün 09:18",
-  },
-  {
-    id: 3,
-    name: "Kaynak Maskesi",
-    sku: "SKU-10052",
-    barcode: "86900010052",
-    category: "İş Güvenliği",
-    warehouse: "Merkez Depo",
-    stock: 3,
-    minStock: 15,
-    status: "Kritik",
-    updatedAt: "Dün 17:05",
-  },
-  {
-    id: 4,
-    name: "Koruyucu Eldiven",
-    sku: "SKU-10076",
-    barcode: "86900010076",
-    category: "İş Güvenliği",
-    warehouse: "Anadolu Depo",
-    stock: 240,
-    minStock: 40,
-    status: "Yeterli",
-    updatedAt: "Dün 15:22",
-  },
-  {
-    id: 5,
-    name: "Endüstriyel Gözlük",
-    sku: "SKU-10088",
-    barcode: "86900010088",
-    category: "Koruyucu Ekipman",
-    warehouse: "Merkez Depo",
-    stock: 18,
-    minStock: 30,
-    status: "Azalıyor",
-    updatedAt: "2 gün önce",
-  },
-];
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type WarehouseStock = {
+  id: string;
+  quantity: number;
+  minStock: number;
+  unit: string;
+  warehouse: {
+    id: string;
+    name: string;
+    code: string;
+  };
+};
+
+type Product = {
+  id: string;
+  name: string;
+  sku: string;
+  barcode?: string | null;
+  category?: string | null;
+  unit: string;
+  minStock: number;
+  status: "ACTIVE" | "PASSIVE";
+  updatedAt: string;
+  warehouseStocks: WarehouseStock[];
+};
+
+type PageProps = {
+  searchParams?: Promise<{
+    q?: string;
+    category?: string;
+    status?: string;
+  }>;
+};
+
+async function getProducts(): Promise<Product[]> {
+  const res = await fetch(`${API_URL}/products`, {
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    throw new Error("Ürünler alınamadı.");
+  }
+
+  return res.json();
+}
+
+async function deleteProduct(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id"));
+
+  await fetch(`${API_URL}/products/${id}`, {
+    method: "DELETE",
+  });
+
+  revalidatePath("/products");
+}
+
+function getTotalStock(product: Product) {
+  return product.warehouseStocks.reduce((sum, item) => sum + item.quantity, 0);
+}
+
+function getWarehouseNames(product: Product) {
+  if (product.warehouseStocks.length === 0) return "Depo yok";
+
+  return product.warehouseStocks
+    .map((item) => item.warehouse.name)
+    .filter(Boolean)
+    .join(", ");
+}
+
+function getProductStatus(product: Product) {
+  const totalStock = getTotalStock(product);
+
+  if (totalStock <= product.minStock) return "Kritik";
+  if (totalStock <= product.minStock * 2) return "Azalıyor";
+
+  return "Yeterli";
+}
 
 function getStatusClass(status: string) {
   if (status === "Yeterli") {
@@ -85,7 +104,43 @@ function getStatusClass(status: string) {
   return "bg-red-50 text-red-700 ring-red-200";
 }
 
-export default function ProductsPage() {
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+export default async function ProductsPage({ searchParams }: PageProps) {
+  const params = await searchParams;
+
+  const q = params?.q?.toLowerCase().trim() ?? "";
+  const category = params?.category ?? "all";
+  const status = params?.status ?? "all";
+
+  const products = await getProducts();
+
+  const categories = Array.from(
+    new Set(products.map((product) => product.category).filter(Boolean))
+  ) as string[];
+
+  const filteredProducts = products.filter((product) => {
+    const computedStatus = getProductStatus(product);
+
+    const matchesSearch =
+      !q ||
+      product.name.toLowerCase().includes(q) ||
+      product.sku.toLowerCase().includes(q) ||
+      product.barcode?.toLowerCase().includes(q);
+
+    const matchesCategory =
+      category === "all" || product.category === category;
+
+    const matchesStatus = status === "all" || computedStatus === status;
+
+    return matchesSearch && matchesCategory && matchesStatus;
+  });
+
   return (
     <div className="space-y-6">
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center">
@@ -114,28 +169,43 @@ export default function ProductsPage() {
         </div>
       </section>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <form
+        action="/products"
+        className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
         <div className="grid gap-3 lg:grid-cols-[1fr_220px_220px_auto]">
           <div className="flex h-11 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4">
             <Search size={18} className="text-slate-400" />
             <input
+              name="q"
+              defaultValue={params?.q ?? ""}
               placeholder="Ürün adı, SKU veya barkod ara..."
               className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
             />
           </div>
 
-          <select className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none">
-            <option>Tüm Kategoriler</option>
-            <option>El Aletleri</option>
-            <option>Sarf Malzeme</option>
-            <option>İş Güvenliği</option>
+          <select
+            name="category"
+            defaultValue={category}
+            className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none"
+          >
+            <option value="all">Tüm Kategoriler</option>
+            {categories.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
           </select>
 
-          <select className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none">
-            <option>Tüm Durumlar</option>
-            <option>Yeterli</option>
-            <option>Azalıyor</option>
-            <option>Kritik</option>
+          <select
+            name="status"
+            defaultValue={status}
+            className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 outline-none"
+          >
+            <option value="all">Tüm Durumlar</option>
+            <option value="Yeterli">Yeterli</option>
+            <option value="Azalıyor">Azalıyor</option>
+            <option value="Kritik">Kritik</option>
           </select>
 
           <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800">
@@ -143,7 +213,7 @@ export default function ProductsPage() {
             Filtrele
           </button>
         </div>
-      </section>
+      </form>
 
       <section className="hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:block">
         <div className="overflow-x-auto">
@@ -162,200 +232,205 @@ export default function ProductsPage() {
             </thead>
 
             <tbody className="divide-y divide-slate-200">
-              {products.map((product) => (
-                <tr
-                  key={product.id}
-                  className="cursor-pointer transition hover:bg-slate-50"
-                >
-                  <td className="px-5 py-4">
-                    <Link
-                      href={`/products/${product.id}`}
-                      className="flex items-center gap-3"
-                    >
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                        <PackagePlus size={20} />
-                      </div>
-                      <div>
-                        <p className="font-bold text-slate-950">
-                          {product.name}
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          Minimum stok: {product.minStock}
-                        </p>
-                      </div>
-                    </Link>
-                  </td>
+              {filteredProducts.map((product) => {
+                const stock = getTotalStock(product);
+                const productStatus = getProductStatus(product);
+                const warehouseNames = getWarehouseNames(product);
 
-                  <td className="px-5 py-4">
-                    <Link href={`/products/${product.id}`} className="block">
-                      <p className="font-semibold text-slate-800">
-                        {product.sku}
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        {product.barcode}
-                      </p>
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4 text-slate-600">
-                    <Link href={`/products/${product.id}`} className="block">
-                      {product.category}
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4 text-slate-600">
-                    <Link href={`/products/${product.id}`} className="block">
-                      {product.warehouse}
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <Link href={`/products/${product.id}`} className="block">
-                      <p className="font-bold text-slate-950">
-                        {product.stock} adet
-                      </p>
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <Link href={`/products/${product.id}`} className="block">
-                      <span
-                        className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ring-1 ${getStatusClass(
-                          product.status
-                        )}`}
-                      >
-                        {product.status}
-                      </span>
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4 text-slate-500">
-                    <Link href={`/products/${product.id}`} className="block">
-                      {product.updatedAt}
-                    </Link>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <div className="flex justify-end gap-2">
+                return (
+                  <tr
+                    key={product.id}
+                    className="cursor-pointer transition hover:bg-slate-50"
+                  >
+                    <td className="px-5 py-4">
                       <Link
                         href={`/products/${product.id}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
-                        title="Detay"
+                        className="flex items-center gap-3"
                       >
-                        <Eye size={17} />
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                          <PackagePlus size={20} />
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-950">
+                            {product.name}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            Minimum stok: {product.minStock}
+                          </p>
+                        </div>
                       </Link>
+                    </td>
 
-                      <Link
-                        href={`/products/${product.id}/edit`}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
-                        title="Düzenle"
-                      >
-                        <Pencil size={17} />
+                    <td className="px-5 py-4">
+                      <Link href={`/products/${product.id}`} className="block">
+                        <p className="font-semibold text-slate-800">
+                          {product.sku}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {product.barcode ?? "-"}
+                        </p>
                       </Link>
+                    </td>
 
-                      <button
-                        type="button"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-100 text-red-500 hover:bg-red-50"
-                        title="Sil"
+                    <td className="px-5 py-4 text-slate-600">
+                      {product.category ?? "-"}
+                    </td>
+
+                    <td className="max-w-[220px] truncate px-5 py-4 text-slate-600">
+                      {warehouseNames}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <p className="font-bold text-slate-950">
+                        {stock} {product.unit}
+                      </p>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ring-1 ${getStatusClass(
+                          productStatus
+                        )}`}
                       >
-                        <Trash2 size={17} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        {productStatus}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4 text-slate-500">
+                      {formatDate(product.updatedAt)}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <div className="flex justify-end gap-2">
+                        <Link
+                          href={`/products/${product.id}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
+                          title="Detay"
+                        >
+                          <Eye size={17} />
+                        </Link>
+
+                        <Link
+                          href={`/products/${product.id}/edit`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
+                          title="Düzenle"
+                        >
+                          <Pencil size={17} />
+                        </Link>
+
+                        <form action={deleteProduct}>
+                          <input type="hidden" name="id" value={product.id} />
+                          <button
+                            type="submit"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-100 text-red-500 hover:bg-red-50"
+                            title="Sil"
+                          >
+                            <Trash2 size={17} />
+                          </button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+
+          {filteredProducts.length === 0 && (
+            <div className="p-8 text-center text-sm font-medium text-slate-500">
+              Ürün bulunamadı.
+            </div>
+          )}
         </div>
       </section>
 
       <section className="space-y-4 lg:hidden">
-        {products.map((product) => (
-          <div
-            key={product.id}
-            className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <Link href={`/products/${product.id}`} className="flex gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                  <PackagePlus size={20} />
-                </div>
+        {filteredProducts.map((product) => {
+          const stock = getTotalStock(product);
+          const productStatus = getProductStatus(product);
+          const warehouseNames = getWarehouseNames(product);
 
-                <div>
-                  <h3 className="font-bold text-slate-950">{product.name}</h3>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {product.sku} • {product.barcode}
-                  </p>
-                </div>
-              </Link>
+          return (
+            <div
+              key={product.id}
+              className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <Link href={`/products/${product.id}`} className="flex gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                    <PackagePlus size={20} />
+                  </div>
 
-              <Link
-                href={`/products/${product.id}`}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500"
-              >
-                <MoreHorizontal size={18} />
-              </Link>
-            </div>
+                  <div>
+                    <h3 className="font-bold text-slate-950">
+                      {product.name}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {product.sku} • {product.barcode ?? "-"}
+                    </p>
+                  </div>
+                </Link>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-2xl bg-slate-50 p-3">
-                <p className="text-xs text-slate-400">Kategori</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {product.category}
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 p-3">
-                <p className="text-xs text-slate-400">Depo</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {product.warehouse}
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 p-3">
-                <p className="text-xs text-slate-400">Stok</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {product.stock} adet
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 p-3">
-                <p className="text-xs text-slate-400">Durum</p>
-                <span
-                  className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${getStatusClass(
-                    product.status
-                  )}`}
+                <Link
+                  href={`/products/${product.id}`}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500"
                 >
-                  {product.status}
-                </span>
+                  <MoreHorizontal size={18} />
+                </Link>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                <MiniBox label="Kategori" value={product.category ?? "-"} />
+                <MiniBox label="Depo" value={warehouseNames} />
+                <MiniBox label="Stok" value={`${stock} ${product.unit}`} />
+
+                <div className="rounded-2xl bg-slate-50 p-3">
+                  <p className="text-xs text-slate-400">Durum</p>
+                  <span
+                    className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${getStatusClass(
+                      productStatus
+                    )}`}
+                  >
+                    {productStatus}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 flex gap-2">
+                <Link
+                  href={`/products/${product.id}`}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                >
+                  <Eye size={16} />
+                  Detay
+                </Link>
+
+                <Link
+                  href={`/products/${product.id}/edit`}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                >
+                  <Pencil size={16} />
+                  Düzenle
+                </Link>
               </div>
             </div>
+          );
+        })}
 
-            <div className="mt-4 flex gap-2">
-              <Link
-                href={`/products/${product.id}`}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
-              >
-                <Eye size={16} />
-                Detay
-              </Link>
-
-              <Link
-                href={`/products/${product.id}/edit`}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
-              >
-                <Pencil size={16} />
-                Düzenle
-              </Link>
-            </div>
+        {filteredProducts.length === 0 && (
+          <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-medium text-slate-500">
+            Ürün bulunamadı.
           </div>
-        ))}
+        )}
       </section>
 
       <section className="flex flex-col items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row">
         <p className="text-sm text-slate-500">
-          Toplam <span className="font-bold text-slate-900">5</span> ürün
-          gösteriliyor.
+          Toplam{" "}
+          <span className="font-bold text-slate-900">
+            {filteredProducts.length}
+          </span>{" "}
+          ürün gösteriliyor.
         </p>
 
         <div className="flex items-center gap-2">
@@ -370,6 +445,15 @@ export default function ProductsPage() {
           </button>
         </div>
       </section>
+    </div>
+  );
+}
+
+function MiniBox({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3">
+      <p className="text-xs text-slate-400">{label}</p>
+      <p className="mt-1 truncate font-semibold text-slate-800">{value}</p>
     </div>
   );
 }

@@ -11,58 +11,125 @@ import {
   Warehouse,
 } from "lucide-react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
-const product = {
-  id: 1,
-  name: "Bosch Matkap Ucu Seti",
-  sku: "SKU-10024",
-  barcode: "86900010024",
-  category: "El Aletleri",
-  warehouse: "Merkez Depo",
-  stock: 128,
-  minStock: 30,
-  unit: "Adet",
-  purchasePrice: "₺240,00",
-  salePrice: "₺399,00",
-  status: "Aktif",
-  updatedAt: "Bugün 10:42",
-  description:
-    "Profesyonel kullanım için uygun, farklı uç ölçülerinden oluşan dayanıklı matkap ucu seti.",
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
+
+type WarehouseStock = {
+  id: string;
+  quantity: number;
+  minStock: number;
+  unit: string;
+  warehouse: {
+    id: string;
+    name: string;
+    code: string;
+  };
 };
 
-const movements = [
-  {
-    id: 1,
-    type: "Stok Giriş",
-    quantity: "+120",
-    warehouse: "Merkez Depo",
-    date: "Bugün 10:42",
-    icon: ArrowDownToLine,
-    color: "text-emerald-600 bg-emerald-50",
-  },
-  {
-    id: 2,
-    type: "Transfer",
-    quantity: "40",
-    warehouse: "Şube Depo → Merkez Depo",
-    date: "Dün 16:20",
-    icon: Warehouse,
-    color: "text-blue-600 bg-blue-50",
-  },
-  {
-    id: 3,
-    type: "Stok Çıkış",
-    quantity: "-12",
-    warehouse: "Merkez Depo",
-    date: "2 gün önce",
+type Movement = {
+  id: string;
+  type: "IN" | "OUT";
+  quantity: number;
+  previousQuantity: number;
+  nextQuantity: number;
+  documentNo?: string | null;
+  responsible?: string | null;
+  location?: string | null;
+  note?: string | null;
+  createdAt: string;
+  warehouse: {
+    id: string;
+    name: string;
+    code: string;
+  };
+};
+
+type Product = {
+  id: string;
+  name: string;
+  sku: string;
+  barcode?: string | null;
+  category?: string | null;
+  unit: string;
+  minStock: number;
+  purchasePrice: string;
+  salePrice: string;
+  status: "ACTIVE" | "PASSIVE";
+  description?: string | null;
+  updatedAt: string;
+  warehouseStocks: WarehouseStock[];
+  movements: Movement[];
+};
+
+async function getProduct(id: string): Promise<Product> {
+  const res = await fetch(`${API_URL}/products/${id}`, {
+    cache: "no-store",
+  });
+
+  if (res.status === 404) notFound();
+
+  if (!res.ok) {
+    throw new Error("Ürün detayı alınamadı.");
+  }
+
+  return res.json();
+}
+
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(date));
+}
+
+function formatMoney(value: string | number) {
+  return new Intl.NumberFormat("tr-TR", {
+    style: "currency",
+    currency: "TRY",
+  }).format(Number(value));
+}
+
+function getMovementView(type: "IN" | "OUT") {
+  if (type === "IN") {
+    return {
+      label: "Stok Giriş",
+      icon: ArrowDownToLine,
+      color: "text-emerald-600 bg-emerald-50",
+      prefix: "+",
+    };
+  }
+
+  return {
+    label: "Stok Çıkış",
     icon: ArrowUpFromLine,
     color: "text-red-600 bg-red-50",
-  },
-];
+    prefix: "-",
+  };
+}
 
-export default function ProductDetailPage() {
-  const stockPercent = Math.min((product.stock / product.minStock) * 100, 100);
-  const isCritical = product.stock <= product.minStock;
+export default async function ProductDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+
+  const product = await getProduct(id);
+
+  const totalStock = product.warehouseStocks.reduce(
+    (sum, stock) => sum + stock.quantity,
+    0
+  );
+
+  const mainWarehouse = product.warehouseStocks[0]?.warehouse?.name ?? "Depo yok";
+
+  const stockPercent =
+    product.minStock > 0
+      ? Math.min((totalStock / product.minStock) * 100, 100)
+      : 100;
+
+  const isCritical = totalStock <= product.minStock;
 
   return (
     <div className="space-y-6">
@@ -113,7 +180,7 @@ export default function ProductDetailPage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <InfoCard label="Ürün Adı" value={product.name} />
-              <InfoCard label="Kategori" value={product.category} />
+              <InfoCard label="Kategori" value={product.category ?? "-"} />
               <InfoCard label="SKU Kodu" value={product.sku} />
               <InfoCard label="Birim" value={product.unit} />
 
@@ -122,7 +189,7 @@ export default function ProductDetailPage() {
                   Açıklama
                 </p>
                 <p className="mt-2 text-sm leading-6 text-slate-700">
-                  {product.description}
+                  {product.description || "Açıklama girilmemiş."}
                 </p>
               </div>
             </div>
@@ -132,22 +199,22 @@ export default function ProductDetailPage() {
             <SummaryCard
               icon={Boxes}
               title="Mevcut Stok"
-              value={`${product.stock} ${product.unit}`}
+              value={`${totalStock} ${product.unit}`}
               description={`Minimum limit: ${product.minStock}`}
               color="bg-emerald-50 text-emerald-600"
             />
             <SummaryCard
               icon={Warehouse}
-              title="Depo"
-              value={product.warehouse}
-              description="Ürünün bulunduğu ana depo"
+              title="Ana Depo"
+              value={mainWarehouse}
+              description={`${product.warehouseStocks.length} depo kaydı`}
               color="bg-blue-50 text-blue-600"
             />
             <SummaryCard
               icon={CalendarDays}
               title="Son Güncelleme"
-              value={product.updatedAt}
-              description="Son stok hareketi"
+              value={formatDate(product.updatedAt)}
+              description="Son ürün güncellemesi"
               color="bg-violet-50 text-violet-600"
             />
           </div>
@@ -180,7 +247,7 @@ export default function ProductDetailPage() {
                   Stok / Minimum Limit
                 </span>
                 <span className="font-bold text-slate-950">
-                  {product.stock} / {product.minStock}
+                  {totalStock} / {product.minStock}
                 </span>
               </div>
 
@@ -198,48 +265,93 @@ export default function ProductDetailPage() {
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="mb-5">
               <h2 className="text-lg font-bold text-slate-950">
-                Son Stok Hareketleri
+                Depo Bazlı Stok
               </h2>
               <p className="text-sm text-slate-500">
-                Bu ürüne ait son giriş, çıkış ve transfer işlemleri.
+                Ürünün depolardaki mevcut stok dağılımı.
               </p>
             </div>
 
             <div className="space-y-3">
-              {movements.map((movement) => {
-                const Icon = movement.icon;
-
-                return (
+              {product.warehouseStocks.length === 0 ? (
+                <EmptyText text="Bu ürün henüz herhangi bir depoya atanmadı." />
+              ) : (
+                product.warehouseStocks.map((stock) => (
                   <div
-                    key={movement.id}
-                    className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    key={stock.id}
+                    className="flex items-center justify-between rounded-2xl border border-slate-200 p-4"
                   >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`flex h-11 w-11 items-center justify-center rounded-2xl ${movement.color}`}
-                      >
-                        <Icon size={20} />
+                    <div>
+                      <p className="font-bold text-slate-950">
+                        {stock.warehouse.name}
+                      </p>
+                      <p className="text-sm text-slate-500">
+                        {stock.warehouse.code}
+                      </p>
+                    </div>
+
+                    <p className="font-black text-slate-950">
+                      {stock.quantity} {stock.unit}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-5">
+              <h2 className="text-lg font-bold text-slate-950">
+                Son Stok Hareketleri
+              </h2>
+              <p className="text-sm text-slate-500">
+                Bu ürüne ait son giriş ve çıkış işlemleri.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {product.movements.length === 0 ? (
+                <EmptyText text="Bu ürün için stok hareketi bulunmuyor." />
+              ) : (
+                product.movements.slice(0, 5).map((movement) => {
+                  const view = getMovementView(movement.type);
+                  const Icon = view.icon;
+
+                  return (
+                    <div
+                      key={movement.id}
+                      className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`flex h-11 w-11 items-center justify-center rounded-2xl ${view.color}`}
+                        >
+                          <Icon size={20} />
+                        </div>
+
+                        <div>
+                          <p className="font-bold text-slate-950">
+                            {view.label}
+                          </p>
+                          <p className="text-sm text-slate-500">
+                            {movement.warehouse.name}
+                          </p>
+                        </div>
                       </div>
 
-                      <div>
+                      <div className="text-left sm:text-right">
                         <p className="font-bold text-slate-950">
-                          {movement.type}
+                          {view.prefix}
+                          {movement.quantity} {product.unit}
                         </p>
                         <p className="text-sm text-slate-500">
-                          {movement.warehouse}
+                          {formatDate(movement.createdAt)}
                         </p>
                       </div>
                     </div>
-
-                    <div className="text-left sm:text-right">
-                      <p className="font-bold text-slate-950">
-                        {movement.quantity}
-                      </p>
-                      <p className="text-sm text-slate-500">{movement.date}</p>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         </section>
@@ -267,8 +379,8 @@ export default function ProductDetailPage() {
 
             <div className="mt-5 rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
               <Barcode size={48} className="mx-auto text-slate-400" />
-              <p className="mt-3 text-xl font-black tracking-[0.2em] text-slate-900">
-                {product.barcode}
+              <p className="mt-3 break-all text-xl font-black tracking-[0.2em] text-slate-900">
+                {product.barcode || "-"}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 Sisteme kayıtlı ürün barkodu
@@ -280,9 +392,18 @@ export default function ProductDetailPage() {
             <h2 className="text-lg font-bold text-slate-950">Fiyat Bilgisi</h2>
 
             <div className="mt-5 grid gap-3">
-              <InfoCard label="Alış Fiyatı" value={product.purchasePrice} />
-              <InfoCard label="Satış Fiyatı" value={product.salePrice} />
-              <InfoCard label="Durum" value={product.status} />
+              <InfoCard
+                label="Alış Fiyatı"
+                value={formatMoney(product.purchasePrice)}
+              />
+              <InfoCard
+                label="Satış Fiyatı"
+                value={formatMoney(product.salePrice)}
+              />
+              <InfoCard
+                label="Durum"
+                value={product.status === "ACTIVE" ? "Aktif" : "Pasif"}
+              />
             </div>
           </div>
 
@@ -334,12 +455,22 @@ function SummaryCard({
 }) {
   return (
     <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className={`flex h-11 w-11 items-center justify-center rounded-2xl ${color}`}>
+      <div
+        className={`flex h-11 w-11 items-center justify-center rounded-2xl ${color}`}
+      >
         <Icon size={21} />
       </div>
       <p className="mt-4 text-sm font-medium text-slate-500">{title}</p>
       <h3 className="mt-1 text-xl font-bold text-slate-950">{value}</h3>
       <p className="mt-1 text-xs text-slate-400">{description}</p>
+    </div>
+  );
+}
+
+function EmptyText({ text }: { text: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm font-medium text-slate-500">
+      {text}
     </div>
   );
 }
